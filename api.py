@@ -126,9 +126,17 @@ def get_attempt(attempt_id: str):
     if not doc:
         raise HTTPException(status_code=404, detail="Attempt not found")
 
-    user = users_col.find_one({"userId": doc["userId"]})
-    doc["userName"] = user.get("name") if user else None
-    return serialize_attempt(doc)
+    user = users_col.find_one({"userId": doc.get("userId")})
+    user_name = user.get("name") if user else None
+
+    ordered_doc = {
+        "_id": doc.pop("_id"),
+        "userId": doc.pop("userId", None),
+        "userName": user_name,
+        **doc,
+    }
+    return serialize_attempt(ordered_doc)
+    
 
 
 @app.patch("/api/attempts/{attempt_id}/results")
