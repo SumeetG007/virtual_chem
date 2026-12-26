@@ -8,7 +8,7 @@ from pydantic import BaseModel
 
 from chem_lab import (
     attempts_col,
-    save_calculated_results,
+    update_calculated_results,
     save_lab_attempt,
     save_test_results,
     users_col,
@@ -134,7 +134,7 @@ def save_results(attempt_id: str, payload: ResultsUpdate):
     if not ObjectId.is_valid(attempt_id):
         raise HTTPException(status_code=400, detail="Invalid attempt_id format")
 
-    updated = save_calculated_results(
+    updated = update_calculated_results(
         attempt_id=attempt_id,
         calculated_results=payload.calculatedResults.model_dump(),
     )
