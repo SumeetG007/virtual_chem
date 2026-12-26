@@ -10,7 +10,7 @@ from chem_lab import (
     attempts_col,
     update_calculated_results,
     save_lab_attempt,
-    save_test_results,
+    update_test_results,
     users_col,
 )
 
@@ -170,7 +170,7 @@ def save_test_results_endpoint(attempt_id: str, payload: TestResultsUpdate):
         "gradedAt": datetime.now(timezone.utc),
     }
 
-    updated = save_test_results(
+    updated = update_test_results(
         attempt_id=attempt_id,
         test_results=test_results_doc,
     )
