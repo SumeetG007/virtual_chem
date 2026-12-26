@@ -1,18 +1,22 @@
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
+
 from bson import ObjectId
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+from pydantic import BaseModel
 
 from chem_lab import (
     attempts_col,
+    save_calculated_results,
     save_lab_attempt,
-    update_calculated_results,
-    update_test_results,
+    save_test_results,
     users_col,
 )
 
 app = FastAPI(title="Virtual Chem Lab API")
 
+# Allow frontend apps (localhost / deployed domains) to call this API
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -22,34 +26,28 @@ app.add_middleware(
 )
 
 
+# -------------------- Pydantic Schemas --------------------
+
 class AttemptCreate(BaseModel):
     userId: str
+    name: Optional[str] = None
     experimentCode: str
-    constants: dict
-    observations: dict
-    attemptNumber: int | None = None
+    constants: Dict[str, Any]
+    observations: Dict[str, Any]
+    attemptNumber: Optional[int] = None
 
 
-class CalculatedResultsSchema(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
-    # Accepts your DB name OR your friend's variable names, saves as your DB name
-    totalHardnessPpm: float = Field(
-        validation_alias=AliasChoices("totalHardnessPpm", "total_hardness", "hardness")
-    )
-    ca2GPerL: float = Field(
-        validation_alias=AliasChoices("ca2GPerL", "ca_conc", "calcium")
-    )
-    mg2GPerL: float = Field(
-        validation_alias=AliasChoices("mg2GPerL", "mg_conc", "magnesium")
-    )
+class CalculatedResultSchema(BaseModel):
+    totalHardnessPpm: float
+    ca2GPerL: float
+    mg2GPerL: float
 
 
 class ResultsUpdate(BaseModel):
-    calculatedResults: CalculatedResultsSchema
+    calculatedResults: CalculatedResultSchema
 
 
-class TestQuestionResult(BaseModel):
+class QuestionResult(BaseModel):
     questionId: str
     questionText: str
     studentAnswer: str
@@ -57,20 +55,23 @@ class TestQuestionResult(BaseModel):
     isCorrect: bool
     marksAwarded: float
     maxMarks: float
-    explanation: str | None = None
+    explanation: Optional[str] = None
 
 
-class TestSubmissionUpdate(BaseModel):
-    questions: list[TestQuestionResult]
+class TestResultsUpdate(BaseModel):
+    questions: List[QuestionResult]
     totalMarks: float
     maxTotalMarks: float
     correctCount: int
     incorrectCount: int
-    percentage: float | None = None
-    mistakesSummary: str | None = None
+    mistakesSummary: Optional[str] = None
 
+
+# -------------------- Helpers --------------------
 
 def serialize_attempt(doc: dict) -> dict:
+    if not doc:
+        return doc
     doc["_id"] = str(doc["_id"])
     for key in ("createdAt", "updatedAt"):
         if key in doc and hasattr(doc[key], "isoformat"):
@@ -82,6 +83,8 @@ def serialize_attempt(doc: dict) -> dict:
     return doc
 
 
+# -------------------- Endpoints --------------------
+
 @app.get("/")
 def health_check():
     return {"status": "ok", "service": "Virtual Chem Lab API"}
@@ -89,11 +92,16 @@ def health_check():
 
 @app.post("/api/attempts")
 def create_attempt(payload: AttemptCreate):
+    update_doc = {"$setOnInsert": {"userId": payload.userId}}
+    if payload.name:
+        update_doc["$set"] = {"name": payload.name}
+
     users_col.update_one(
         {"userId": payload.userId},
-        {"$setOnInsert": {"userId": payload.userId}},
+        update_doc,
         upsert=True,
     )
+
     attempt_id, saved_obs = save_lab_attempt(
         user_id=payload.userId,
         experiment_code=payload.experimentCode,
@@ -101,6 +109,7 @@ def create_attempt(payload: AttemptCreate):
         observations=payload.observations,
         attempt_number=payload.attemptNumber,
     )
+
     return {
         "attemptId": str(attempt_id),
         "status": "readings_saved",
@@ -111,41 +120,66 @@ def create_attempt(payload: AttemptCreate):
 @app.get("/api/attempts/{attempt_id}")
 def get_attempt(attempt_id: str):
     if not ObjectId.is_valid(attempt_id):
-        raise HTTPException(status_code=400, detail="Invalid attemptId format")
+        raise HTTPException(status_code=400, detail="Invalid attempt_id format")
+
     doc = attempts_col.find_one({"_id": ObjectId(attempt_id)})
     if not doc:
         raise HTTPException(status_code=404, detail="Attempt not found")
+
     return serialize_attempt(doc)
 
 
 @app.patch("/api/attempts/{attempt_id}/results")
 def save_results(attempt_id: str, payload: ResultsUpdate):
     if not ObjectId.is_valid(attempt_id):
-        raise HTTPException(status_code=400, detail="Invalid attemptId format")
-    oid = ObjectId(attempt_id)
-    if not attempts_col.find_one({"_id": oid}):
+        raise HTTPException(status_code=400, detail="Invalid attempt_id format")
+
+    updated = save_calculated_results(
+        attempt_id=attempt_id,
+        calculated_results=payload.calculatedResults.model_dump(),
+    )
+    if not updated:
         raise HTTPException(status_code=404, detail="Attempt not found")
 
-    cleaned_results = payload.calculatedResults.model_dump()
-    update_calculated_results(oid, cleaned_results)
     return {
         "attemptId": attempt_id,
         "status": "completed",
-        "calculatedResults": cleaned_results,
+        "calculatedResults": payload.calculatedResults.model_dump(),
     }
 
 
 @app.patch("/api/attempts/{attempt_id}/test")
-def save_test_results(attempt_id: str, payload: TestSubmissionUpdate):
+def save_test_results_endpoint(attempt_id: str, payload: TestResultsUpdate):
     if not ObjectId.is_valid(attempt_id):
-        raise HTTPException(status_code=400, detail="Invalid attemptId format")
-    oid = ObjectId(attempt_id)
-    if not attempts_col.find_one({"_id": oid}):
+        raise HTTPException(status_code=400, detail="Invalid attempt_id format")
+
+    percentage = (
+        round((payload.totalMarks / payload.maxTotalMarks) * 100, 2)
+        if payload.maxTotalMarks > 0
+        else 0.0
+    )
+
+    test_results_doc = {
+        "questions": [q.model_dump() for q in payload.questions],
+        "totalMarks": payload.totalMarks,
+        "maxTotalMarks": payload.maxTotalMarks,
+        "correctCount": payload.correctCount,
+        "incorrectCount": payload.incorrectCount,
+        "percentage": percentage,
+        "mistakesSummary": payload.mistakesSummary,
+        "gradedAt": datetime.now(timezone.utc),
+    }
+
+    updated = save_test_results(
+        attempt_id=attempt_id,
+        test_results=test_results_doc,
+    )
+    if not updated:
         raise HTTPException(status_code=404, detail="Attempt not found")
 
-    saved_test = update_test_results(oid, payload.model_dump())
+    test_results_doc["gradedAt"] = test_results_doc["gradedAt"].isoformat()
     return {
         "attemptId": attempt_id,
         "status": "graded",
-        "testResults": saved_test,
+        "testResults": test_results_doc,
     }
