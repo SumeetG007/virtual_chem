@@ -176,8 +176,8 @@ def save_test_results_endpoint(attempt_id: str, payload: TestResultsUpdate):
     }
 
     update_test_results(
-        attempt_id=attempt_id,
-        test_results=test_results_doc,
+        attempt_id=ObjectId(attempt_id),
+        test_data=test_results_doc,
     )
 
     test_results_doc["gradedAt"] = test_results_doc["gradedAt"].isoformat()
