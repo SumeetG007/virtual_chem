@@ -139,7 +139,7 @@ def save_results(attempt_id: str, payload: ResultsUpdate):
 
     calculated_dict = payload.calculatedResults.model_dump()
     update_calculated_results(
-        attempt_id=attempt_id,
+        attempt_id=ObjectId(attempt_id),
         calculated_results=calculated_dict,
     )
 
