@@ -7,6 +7,7 @@ from chem_lab import (
     attempts_col,
     save_lab_attempt,
     update_calculated_results,
+    update_test_results,
     users_col,
 )
 
@@ -48,11 +49,36 @@ class ResultsUpdate(BaseModel):
     calculatedResults: CalculatedResultsSchema
 
 
+class TestQuestionResult(BaseModel):
+    questionId: str
+    questionText: str
+    studentAnswer: str
+    correctAnswer: str
+    isCorrect: bool
+    marksAwarded: float
+    maxMarks: float
+    explanation: str | None = None
+
+
+class TestSubmissionUpdate(BaseModel):
+    questions: list[TestQuestionResult]
+    totalMarks: float
+    maxTotalMarks: float
+    correctCount: int
+    incorrectCount: int
+    percentage: float | None = None
+    mistakesSummary: str | None = None
+
+
 def serialize_attempt(doc: dict) -> dict:
     doc["_id"] = str(doc["_id"])
     for key in ("createdAt", "updatedAt"):
         if key in doc and hasattr(doc[key], "isoformat"):
             doc[key] = doc[key].isoformat()
+    if isinstance(doc.get("testResults"), dict):
+        graded_at = doc["testResults"].get("gradedAt")
+        if hasattr(graded_at, "isoformat"):
+            doc["testResults"]["gradedAt"] = graded_at.isoformat()
     return doc
 
 
@@ -106,4 +132,20 @@ def save_results(attempt_id: str, payload: ResultsUpdate):
         "attemptId": attempt_id,
         "status": "completed",
         "calculatedResults": cleaned_results,
+    }
+
+
+@app.patch("/api/attempts/{attempt_id}/test")
+def save_test_results(attempt_id: str, payload: TestSubmissionUpdate):
+    if not ObjectId.is_valid(attempt_id):
+        raise HTTPException(status_code=400, detail="Invalid attemptId format")
+    oid = ObjectId(attempt_id)
+    if not attempts_col.find_one({"_id": oid}):
+        raise HTTPException(status_code=404, detail="Attempt not found")
+
+    saved_test = update_test_results(oid, payload.model_dump())
+    return {
+        "attemptId": attempt_id,
+        "status": "graded",
+        "testResults": saved_test,
     }

@@ -55,8 +55,10 @@ def save_lab_attempt(
 ):
     """Save a user's raw readings with auto-computed mean volumes."""
     if attempt_number is None:
-        prev_count = attempts_col.count_documents({"userId": user_id, "experimentCode": experiment_code})
-        attempt_number = prev_count + 1  # Increment attempt number for this user and experiment
+        prev_count = attempts_col.count_documents(
+            {"userId": user_id, "experimentCode": experiment_code}
+        )
+        attempt_number = prev_count + 1
     observations = attach_mean_volumes(observations)
     now = datetime.now(timezone.utc)
     doc = {
@@ -67,6 +69,7 @@ def save_lab_attempt(
         "constants": constants,
         "observations": observations,
         "calculatedResults": {},
+        "testResults": {},
         "createdAt": now,
         "updatedAt": now,
     }
@@ -86,6 +89,39 @@ def update_calculated_results(attempt_id, calculated_results: dict):
             }
         },
     )
+
+
+def update_test_results(attempt_id, test_data: dict) -> dict:
+    """Store viva/test QnA, marks, correct/incorrect counts, and mistakes summary."""
+    total_marks = float(test_data.get("totalMarks", 0.0))
+    max_total_marks = float(test_data.get("maxTotalMarks", 0.0))
+
+    percentage = test_data.get("percentage")
+    if percentage is None:
+        percentage = round((total_marks / max_total_marks) * 100, 2) if max_total_marks > 0 else 0.0
+
+    now = datetime.now(timezone.utc)
+    cleaned_test_data = {
+        **test_data,
+        "percentage": percentage,
+        "gradedAt": now,
+    }
+
+    attempts_col.update_one(
+        {"_id": attempt_id},
+        {
+            "$set": {
+                "testResults": cleaned_test_data,
+                "status": "graded",
+                "updatedAt": now,
+            }
+        },
+    )
+    # Return JSON-safe copy for the API response
+    return {
+        **cleaned_test_data,
+        "gradedAt": now.isoformat(),
+    }
 
 
 def seed_experiments():
@@ -174,5 +210,30 @@ if __name__ == "__main__":
         },
     )
     print("Updated calculatedResults for attempt:", str(attempt_id))
+
+    # Example: store viva/test results
+    saved_test = update_test_results(
+        attempt_id,
+        {
+            "questions": [
+                {
+                    "questionId": "Q1",
+                    "questionText": "Which indicator is used in EDTA titration at pH 10?",
+                    "studentAnswer": "Eriochrome Black T",
+                    "correctAnswer": "Eriochrome Black T",
+                    "isCorrect": True,
+                    "marksAwarded": 2.0,
+                    "maxMarks": 2.0,
+                    "explanation": "EBT gives a wine-red to steel-blue endpoint at pH 10.",
+                }
+            ],
+            "totalMarks": 2.0,
+            "maxTotalMarks": 2.0,
+            "correctCount": 1,
+            "incorrectCount": 0,
+            "mistakesSummary": "No mistakes.",
+        },
+    )
+    print("Updated testResults for attempt:", saved_test)
 
     client.close()
