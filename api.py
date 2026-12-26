@@ -126,6 +126,8 @@ def get_attempt(attempt_id: str):
     if not doc:
         raise HTTPException(status_code=404, detail="Attempt not found")
 
+    user = users_col.find_one({"userId": doc["userId"]})
+    doc["userName"] = user.get("name") if user else None
     return serialize_attempt(doc)
 
 
