@@ -8,8 +8,8 @@ from pydantic import BaseModel
 
 from chem_lab import (
     attempts_col,
-    update_calculated_results,
     save_lab_attempt,
+    update_calculated_results,
     update_test_results,
     users_col,
 )
@@ -92,7 +92,7 @@ def health_check():
 
 @app.post("/api/attempts")
 def create_attempt(payload: AttemptCreate):
-    update_doc = {"$setOnInsert": {"userId": payload.userId}}
+    update_doc: Dict[str, Any] = {"$setOnInsert": {"userId": payload.userId}}
     if payload.name:
         update_doc["$set"] = {"name": payload.name}
 
@@ -134,17 +134,19 @@ def save_results(attempt_id: str, payload: ResultsUpdate):
     if not ObjectId.is_valid(attempt_id):
         raise HTTPException(status_code=400, detail="Invalid attempt_id format")
 
-    updated = update_calculated_results(
-        attempt_id=attempt_id,
-        calculated_results=payload.calculatedResults.model_dump(),
-    )
-    if not updated:
+    if not attempts_col.find_one({"_id": ObjectId(attempt_id)}):
         raise HTTPException(status_code=404, detail="Attempt not found")
+
+    calculated_dict = payload.calculatedResults.model_dump()
+    update_calculated_results(
+        attempt_id=attempt_id,
+        calculated_results=calculated_dict,
+    )
 
     return {
         "attemptId": attempt_id,
         "status": "completed",
-        "calculatedResults": payload.calculatedResults.model_dump(),
+        "calculatedResults": calculated_dict,
     }
 
 
@@ -152,6 +154,9 @@ def save_results(attempt_id: str, payload: ResultsUpdate):
 def save_test_results_endpoint(attempt_id: str, payload: TestResultsUpdate):
     if not ObjectId.is_valid(attempt_id):
         raise HTTPException(status_code=400, detail="Invalid attempt_id format")
+
+    if not attempts_col.find_one({"_id": ObjectId(attempt_id)}):
+        raise HTTPException(status_code=404, detail="Attempt not found")
 
     percentage = (
         round((payload.totalMarks / payload.maxTotalMarks) * 100, 2)
@@ -170,12 +175,10 @@ def save_test_results_endpoint(attempt_id: str, payload: TestResultsUpdate):
         "gradedAt": datetime.now(timezone.utc),
     }
 
-    updated = update_test_results(
+    update_test_results(
         attempt_id=attempt_id,
         test_results=test_results_doc,
     )
-    if not updated:
-        raise HTTPException(status_code=404, detail="Attempt not found")
 
     test_results_doc["gradedAt"] = test_results_doc["gradedAt"].isoformat()
     return {
