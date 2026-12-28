@@ -37,14 +37,9 @@ class AttemptCreate(BaseModel):
     attemptNumber: Optional[int] = None
 
 
-class CalculatedResultSchema(BaseModel):
-    totalHardnessPpm: float
-    ca2GPerL: float
-    mg2GPerL: float
-
-
 class ResultsUpdate(BaseModel):
-    calculatedResults: CalculatedResultSchema
+    # Flexible dict so EXP1 (KMnO4/Fe2+), EXP2 (EDTA), and EXP3 (Iodometric Cu2+) all work
+    calculatedResults: Dict[str, Any]
 
 
 class QuestionResult(BaseModel):
@@ -136,7 +131,6 @@ def get_attempt(attempt_id: str):
         **doc,
     }
     return serialize_attempt(ordered_doc)
-    
 
 
 @app.patch("/api/attempts/{attempt_id}/results")
@@ -147,7 +141,7 @@ def save_results(attempt_id: str, payload: ResultsUpdate):
     if not attempts_col.find_one({"_id": ObjectId(attempt_id)}):
         raise HTTPException(status_code=404, detail="Attempt not found")
 
-    calculated_dict = payload.calculatedResults.model_dump()
+    calculated_dict = payload.calculatedResults
     update_calculated_results(
         attempt_id=ObjectId(attempt_id),
         calculated_results=calculated_dict,
@@ -185,14 +179,13 @@ def save_test_results_endpoint(attempt_id: str, payload: TestResultsUpdate):
         "gradedAt": datetime.now(timezone.utc),
     }
 
-    update_test_results(
+    saved_test_doc = update_test_results(
         attempt_id=ObjectId(attempt_id),
         test_data=test_results_doc,
     )
 
-    test_results_doc["gradedAt"] = test_results_doc["gradedAt"].isoformat()
     return {
         "attemptId": attempt_id,
         "status": "graded",
-        "testResults": test_results_doc,
+        "testResults": saved_test_doc,
     }

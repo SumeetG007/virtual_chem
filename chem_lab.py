@@ -78,7 +78,7 @@ def save_lab_attempt(
 
 
 def update_calculated_results(attempt_id, calculated_results: dict):
-    """Store calculated results sent back by your teammate's calculation service."""
+    """Store calculated results for any of the 3 experiments."""
     attempts_col.update_one(
         {"_id": attempt_id},
         {
@@ -155,85 +155,10 @@ def seed_experiments():
 
 
 if __name__ == "__main__":
-    # Verify connection
     client.admin.command("ping")
     print("Connected to MongoDB Atlas (PyMongo)")
 
     seed_experiments()
     print("Seeded 3 titration experiments.")
-
-    # Example User 1 Attempt for Experiment 2 (EDTA Hard Water)
-    users_col.update_one(
-        {"userId": "USER_001"},
-        {"$set": {"userId": "USER_001", "name": "Student One"}},
-        upsert=True,
-    )
-
-    exp2_observations = {
-        "caMgTitrationExp2": {
-            "rows": [
-                {"observationNo": 1, "volumeHardWaterMl": 10, "initialBuretteMl": 1.4, "finalBuretteMl": 14.4, "differenceMl": 13.0},
-                {"observationNo": 2, "volumeHardWaterMl": 10, "initialBuretteMl": 14.4, "finalBuretteMl": 27.3, "differenceMl": 12.9},
-                {"observationNo": 3, "volumeHardWaterMl": 10, "initialBuretteMl": 4.6, "finalBuretteMl": 17.7, "differenceMl": 13.1},
-            ]
-        },
-        "caOnlyTitrationExp2": {
-            "rows": [
-                {"observationNo": 1, "volumeHardWaterMl": 10, "initialBuretteMl": 17.9, "finalBuretteMl": 26.9, "differenceMl": 9.0},
-                {"observationNo": 2, "volumeHardWaterMl": 10, "initialBuretteMl": 26.9, "finalBuretteMl": 35.8, "differenceMl": 8.9},
-                {"observationNo": 3, "volumeHardWaterMl": 10, "initialBuretteMl": 23.9, "finalBuretteMl": 30.0, "differenceMl": 9.1},
-            ]
-        },
-    }
-
-    attempt_id, saved_obs = save_lab_attempt(
-        user_id="USER_001",
-        experiment_code="CHM1051_EXP2_EDTA_HARDNESS",
-        constants={"edtaStrength": 0.01},
-        observations=exp2_observations,
-    )
-    print(
-        "Saved Exp 2 attempt with auto-computed means:",
-        {
-            "meanV1": saved_obs["caMgTitrationExp2"]["meanVolumeV1Ml"],
-            "meanV2": saved_obs["caOnlyTitrationExp2"]["meanVolumeV2Ml"],
-        },
-    )
-
-    # Example: store teammate's calculated results
-    update_calculated_results(
-        attempt_id,
-        {
-            "totalHardnessPpm": 1300,
-            "ca2GPerL": 0.36,
-            "mg2GPerL": 0.096,
-        },
-    )
-    print("Updated calculatedResults for attempt:", str(attempt_id))
-
-    # Example: store viva/test results
-    saved_test = update_test_results(
-        attempt_id,
-        {
-            "questions": [
-                {
-                    "questionId": "Q1",
-                    "questionText": "Which indicator is used in EDTA titration at pH 10?",
-                    "studentAnswer": "Eriochrome Black T",
-                    "correctAnswer": "Eriochrome Black T",
-                    "isCorrect": True,
-                    "marksAwarded": 2.0,
-                    "maxMarks": 2.0,
-                    "explanation": "EBT gives a wine-red to steel-blue endpoint at pH 10.",
-                }
-            ],
-            "totalMarks": 2.0,
-            "maxTotalMarks": 2.0,
-            "correctCount": 1,
-            "incorrectCount": 0,
-            "mistakesSummary": "No mistakes.",
-        },
-    )
-    print("Updated testResults for attempt:", saved_test)
 
     client.close()
